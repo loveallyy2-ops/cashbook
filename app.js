@@ -2,8 +2,11 @@
 'use strict';
 
 const state = {
-  screen: 'home',          // home | book | settings
-  bookId: 'main',          // main | emergency
+  screen: 'home',          // home | book | stats | history | settings
+  bookId: 'main',          // main | emergency | savings
+  listBook: 'main',        // 통계 · 내역에서 보는 장부 (main | savings)
+  homeMonth: todayStr().slice(0, 7),
+  savings: emptyBook(),
   tab: 'calendar',         // calendar | graph
   selected: todayStr(),
   month: todayStr().slice(0, 7),
@@ -17,7 +20,7 @@ const state = {
   meta: {},
 };
 
-const BOOK_NAMES = { main: '가계부', emergency: '비상금' };
+const BOOK_NAMES = { main: '가계부', emergency: '비상금', savings: '적금' };
 const MAX_PHOTOS = 5;
 const MEMO_MAX = 200;
 const MAX_AMOUNT = 999999999999;
@@ -111,18 +114,18 @@ const field = (label, ...nodes) => h('label', { class: 'field' }, h('span', null
 
 /* ───────── 공통 데이터 ───────── */
 const holidayName = d => [HOLIDAYS[d], state.holidays[d]].filter(Boolean).join(', ');
-const currentBook = () => state.bookId === 'main' ? state.main : state.open && state.open.book;
+const currentBook = () => state.bookId === 'emergency' ? state.open && state.open.book : state[state.bookId];
 
 // 장부를 바꾸고 저장한다. 저장에 성공했을 때만 화면의 내용을 바꾼다.
 let saveQueue = Promise.resolve();
 function updateBook(bookId, change, photoChanges = {}) {
   const session = state.open;
   const job = saveQueue.then(async () => {
-    if (bookId === 'main') {
-      const next = structuredClone(state.main);
+    if (bookId !== 'emergency') {
+      const next = structuredClone(state[bookId]);
       change(next);
-      await dbWrite({ set: { main: next }, ...photoChanges });
-      state.main = next;
+      await dbWrite({ set: { [bookId]: next }, ...photoChanges });
+      state[bookId] = next;
     } else {
       if (!session || state.open !== session) throw userError('비상금이 잠겼습니다. 다시 열어 주세요.');
       const next = structuredClone(session.book);
@@ -141,9 +144,42 @@ function updateBook(bookId, change, photoChanges = {}) {
 function render() {
   if (state.screen === 'book' && !currentBook()) state.screen = 'home';
   const view = document.getElementById('view');
-  const screen = state.screen === 'home' ? homeScreen() : state.screen === 'settings' ? settingsScreen() : bookScreen();
-  view.replaceChildren(...screen.filter(Boolean));
+  const screens = { home: homeScreen, book: bookScreen, stats: statsScreen, history: historyScreen, settings: settingsScreen };
+  const withNav = state.screen !== 'book';
+  view.replaceChildren(...[...screens[state.screen](), withNav ? bottomNav() : null].filter(Boolean));
   document.body.dataset.book = state.screen === 'book' ? state.bookId : '';
+  document.body.dataset.screen = state.screen;
+}
+
+/* ───────── 아이콘 ───────── */
+const ICONS = {
+  home: ['M3 11.5 12 3.5l9 8V20a1.5 1.5 0 0 1-1.500 1.500H15V15H9v6.500H4.500A1.500 1.500 0 0 1 3 20z', true],
+  stats: ['M3.500 12h4v9h-4zM10 4h4v17h-4zM16.500 9h4v12h-4z', true],
+  history: ['M6 2.500h12A2 2 0 0 1 20 4.500v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM8 7v2h8V7zM8 11v2h8v-2zM8 15v2h5v-2z', true],
+  settings: ['M10.300 2h3.400l.5 2.600 1.700.7 2.200-1.500 2.400 2.400-1.500 2.200.7 1.700 2.600.5v3.400l-2.600.5-.7 1.700 1.500 2.200-2.400 2.400-2.200-1.500-1.700.7-.5 2.600h-3.400l-.5-2.600-1.700-.7-2.200 1.500-2.400-2.4 1.500-2.200-.7-1.700-2.6-.5v-3.400l2.6-.5.7-1.700-1.5-2.200 2.4-2.400 2.2 1.500 1.700-.7zM12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z', true],
+  bell: ['M6 17V11a6 6 0 0 1 12 0v6l1.500 1.500h-15zM10 21a2.200 2.200 0 0 0 4 0', false],
+  gear: null,
+  calendar: ['M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 2.500v5M16 2.500v5M7.500 14h1M11.500 14h1M15.500 14h1M7.500 17.500h1M11.500 17.500h1', false],
+  down: ['M12 5v13M6 12.500l6 6 6-6', false],
+  up: ['M12 19V6M6 11.500l6-6 6 6', false],
+};
+function icon(name) {
+  const [d, filled] = ICONS[name] || ICONS.settings;
+  const el = svg('svg', { viewBox: '0 0 24 24', class: `icon ${filled && name !== 'gear' ? 'filled' : 'lined'}`, 'aria-hidden': 'true' });
+  el.append(svg('path', { d: ICONS[name] ? d : ICONS.settings[0], 'fill-rule': 'evenodd' }));
+  return el;
+}
+function bottomNav() {
+  const item = (id, label) => h('button', {
+    type: 'button', class: state.screen === id ? 'nav-item on' : 'nav-item', 'data-nav': id,
+    'aria-current': state.screen === id ? 'page' : null,
+    onclick: () => {
+      if (id === 'stats' || id === 'history') Object.assign(state, { month: todayStr().slice(0, 7), graphPick: null });
+      if (id === 'home') state.homeMonth = todayStr().slice(0, 7);
+      go(id);
+    },
+  }, icon(id), h('span', null, label));
+  return h('nav', { class: 'bottom-nav' }, item('home', '홈'), item('stats', '통계'), item('history', '내역'), item('settings', '설정'));
 }
 function go(screen) {
   state.screen = screen;
@@ -163,48 +199,167 @@ function goHome() {
 /* ───────── 첫 화면 ───────── */
 function homeScreen() {
   const today = todayStr();
-  const [y, m, d] = today.split('-').map(Number);
-  const holiday = holidayName(today);
+  const month = today.slice(0, 7);
+  const [y, m] = today.split('-').map(Number);
   const sum = daySummary(state.main, today);
+  const totals = totalsBetween(state.main.entries, `${month}-01`, ymd(y, m, daysInMonth(y, m)));
   const info = state.days[today] || {};
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const hasData = state.main.entries.length > 0 || state.vault;
-  const backupOld = hasData && (!state.meta.lastBackup || Date.now() - state.meta.lastBackup > 30 * 864e5);
-
+  const notes = notifications();
   const w = info.weather;
-  const [icon, label] = w ? weatherText(w.code) : [null, '눌러서 보기'];
-  const month = monthSteps(today.slice(0, 7));
-  const steps = value => h('span', { class: 'hero-steps' }, h('strong', null, comma(value)), ' 걸음');
-  // 그림(home.jpg) 위에 바뀌는 글자와 누르는 영역을 올린다
-  const spot = (cls, name, onclick, ...children) =>
-    h('button', { type: 'button', class: `spot ${cls}`, 'aria-label': name, onclick }, children);
+
+  const chip = (name, onclick, ...children) => h('button', { type: 'button', class: 'chip', 'aria-label': name, onclick }, children);
+  const total = (cls, arrow, label, value) => h('div', { class: `month-total ${cls}` },
+    h('span', { class: 'round' }, icon(arrow)),
+    h('div', null, h('span', null, label), h('strong', null, comma(value), h('small', null, '원'))));
+  const card = (cls, title, image, sub, onclick) => h('button', { type: 'button', class: `menu-card ${cls}`, onclick },
+    h('img', { src: image, alt: '' }),
+    h('span', { class: 'menu-title' }, title),
+    h('span', { class: 'menu-sub' }, sub));
+  const savings = daySummary(state.savings, today);
 
   return [
-    h('h1', { class: 'sr-only' }, '가계부'),
-    h('section', { class: 'hero' },
-      h('img', { src: 'home.jpg', alt: '', width: 852, height: 620 }),
-      spot('spot-weather', w ? `날씨 ${label} ${Math.round(w.temp)}도, 새로고침` : '날씨 보기', () => loadWeather(),
-        // 기본 그림은 해와 구름. 다른 날씨는 그 위에 해당 그림을 보여준다
-        w && (w.code < 1 || w.code > 2) ? h('span', { class: 'hero-icon' }, icon) : null,
-        h('span', { class: 'hero-temp' }, w ? `${Math.round(w.temp)}°C` : '날씨'),
-        h('span', { class: 'hero-label' }, weatherBusy ? '확인 중…' : label)),
-      spot('spot-gear', '설정', () => go('settings')),
-      spot('spot-today', `오늘 걸음수 ${comma(info.steps || 0)}걸음, 입력`, () => stepsSheet(today), steps(info.steps || 0)),
-      spot('spot-month', `이번 달 누적 ${comma(month)}걸음, 자세히`, () => monthStepsSheet(today.slice(0, 7)), steps(month)),
-      spot('spot-main', '가계부 열기', () => openBookScreen('main'),
-        h('span', { class: 'hero-sub' }, sum.known ? `오늘 잔액\n${won(sum.closing)}` : '눌러서 현금 잔액을\n입력하세요')),
-      spot('spot-emergency', '비상금 열기', enterEmergency,
-        h('span', { class: 'hero-sub' }, state.vault ? '눌러서 비밀번호를\n입력하세요' : '눌러서 비밀번호를\n만드세요'))),
-    h('p', { class: 'today-pill' }, `${y}년 ${m}월 ${d}일 (${WEEKDAYS[weekdayOf(today)]})`,
-      holiday ? h('span', { class: 'badge holiday' }, holiday) : null),
+    h('header', { class: 'home-top' },
+      h('img', { class: 'logo', src: 'logo.png', alt: '' }),
+      h('div', { class: 'brand' },
+        h('h1', null, '누리&열매', h('span', { class: 'heart', 'aria-hidden': 'true' }, '♥')),
+        h('div', { class: 'chips' },
+          chip(w ? `날씨 ${weatherText(w.code)[1]} ${Math.round(w.temp)}도, 새로고침` : '날씨 보기', () => loadWeather(),
+            weatherBusy ? '날씨 확인 중…' : w ? `${weatherText(w.code)[0]} ${Math.round(w.temp)}°` : '🌤️ 날씨 보기'),
+          chip('오늘 걸음수 입력', () => stepsSheet(today), `👟 ${comma(info.steps || 0)}`),
+          chip('이번 달 누적 걸음 보기', () => monthStepsSheet(month), `월 ${comma(monthSteps(month))}`))),
+      h('button', { type: 'button', class: 'top-icon bell', 'aria-label': notes.length ? `알림 ${notes.length}건` : '알림', onclick: notificationSheet },
+        icon('bell'), notes.length ? h('span', { class: 'dot-new' }) : null),
+      h('button', { type: 'button', class: 'top-icon gear', 'aria-label': '설정', onclick: () => go('settings') }, icon('gear'))),
+
+    h('section', { class: 'summary' },
+      h('img', { class: 'piggy', src: 'piggy.png', alt: '' }),
+      h('button', { type: 'button', class: 'balance-now', onclick: () => openBookScreen('main') },
+        h('span', null, '이번 달 잔액 ›'),
+        sum.known ? h('strong', { class: comma(sum.closing).length > 9 ? 'long' : '' }, comma(sum.closing), h('small', null, '원'))
+          : h('em', null, '가계부에서 현금 잔액을', h('br'), '입력해 주세요')),
+      h('div', { class: 'month-totals' },
+        total('income', 'down', '이번 달 수입', totals.income),
+        total('expense', 'up', '이번 달 지출', totals.expense))),
+
+    h('div', { class: 'menu-cards' },
+      card('main', '가계부', 'wallet.png', sum.known ? '현금 내역을\n기록하세요' : '눌러서 현금 잔액을\n입력하세요', () => openBookScreen('main')),
+      card('emergency', '비상금', 'safe.png', state.vault ? '눌러서 비밀번호를\n입력하세요' : '눌러서 비밀번호를\n만드세요', enterEmergency),
+      card('savings', '적금', 'coin.svg', savings.known ? `모은 금액\n${shortWon(savings.closing)}원` : '눌러서 적금을\n기록하세요', () => openBookScreen('savings'))),
+
     !standalone ? h('p', { class: 'notice' }, '아이폰에서는 Safari 아래쪽 공유 버튼 → "홈 화면에 추가"를 한 뒤, 홈 화면 아이콘으로 열어서 기록하세요. Safari 화면에서 입력한 기록은 홈 화면 앱에 보이지 않을 수 있습니다.') : null,
-    backupOld ? h('button', { type: 'button', class: 'notice action', onclick: () => go('settings') },
-      state.meta.lastBackup ? '마지막 백업 후 30일이 지났습니다. 눌러서 백업하세요.' : '아직 백업한 적이 없습니다. 눌러서 백업하세요.') : null,
+    homeCalendar(),
   ];
 }
-function openBookScreen(id) {
-  Object.assign(state, { bookId: id, tab: 'calendar', selected: todayStr(), month: todayStr().slice(0, 7), graphPick: null });
+function homeCalendar() {
+  const [y, m] = state.homeMonth.split('-').map(Number);
+  const move = delta => {
+    state.homeMonth = delta === 0 ? todayStr().slice(0, 7) : new Date(Date.UTC(y, m - 1 + delta, 1, 12)).toISOString().slice(0, 7);
+    render();
+  };
+  const first = ymd(y, m, 1);
+  const start = addDays(first, -weekdayOf(first));
+  const count = Math.ceil((weekdayOf(first) + daysInMonth(y, m)) / 7) * 7;
+  const recorded = new Set(state.main.entries.map(e => e.date));
+  const cells = Array.from({ length: count }, (_, i) => {
+    const date = addDays(start, i);
+    const inMonth = date.startsWith(state.homeMonth);
+    const holiday = holidayName(date);
+    const wd = weekdayOf(date);
+    const cls = ['hday', !inMonth ? 'out-month' : holiday || wd === 0 ? 'red' : wd === 6 ? 'blue' : '',
+      date === todayStr() ? 'today' : ''].join(' ');
+    return h('button', {
+      type: 'button', class: cls, 'data-date': date,
+      'aria-label': `${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일 ${holiday}`,
+      onclick: () => openBookScreen('main', date),
+    },
+      h('span', { class: 'num' }, Number(date.slice(8))),
+      inMonth && holiday ? h('span', { class: 'hname' }, holiday.startsWith('대체') ? '대체휴일' : holiday) : null,
+      inMonth && recorded.has(date) ? h('span', { class: 'mark' }) : null);
+  });
+  return h('section', { class: 'home-calendar' },
+    h('div', { class: 'cal-head' },
+      h('span', { class: 'cal-icon' }, icon('calendar')),
+      h('h2', null, `${y}년 ${m}월`),
+      button('‹', () => move(-1), 'cal-arrow', { 'aria-label': '이전 달' }),
+      button('오늘', () => move(0), 'cal-today'),
+      button('›', () => move(1), 'cal-arrow', { 'aria-label': '다음 달' })),
+    h('div', { class: 'grid week' }, WEEKDAYS.map((d, i) => h('span', { class: i === 0 ? 'red' : i === 6 ? 'blue' : '' }, d))),
+    h('div', { class: 'grid cal-body' }, cells),
+    HOLIDAY_YEARS.includes(y) ? null : h('p', { class: 'muted small-text center' }, `${y}년 공휴일 정보는 설정에서 추가해 주세요.`));
+}
+function openBookScreen(id, date = todayStr()) {
+  Object.assign(state, { bookId: id, tab: 'calendar', selected: date, month: date.slice(0, 7), graphPick: null });
   go('book');
+}
+
+/* ───────── 알림 (앱을 열었을 때 확인) ───────── */
+function notifications() {
+  const today = todayStr();
+  const list = [];
+  const hasData = state.main.entries.length > 0 || state.savings.entries.length > 0 || state.vault;
+  if (hasData && (!state.meta.lastBackup || Date.now() - state.meta.lastBackup > 30 * 864e5)) {
+    list.push({ text: state.meta.lastBackup ? '마지막 백업 후 30일이 지났습니다.' : '아직 백업한 적이 없습니다.', action: ['백업하러 가기', () => go('settings')] });
+  }
+  for (const id of ['main', 'savings']) {
+    const s = daySummary(state[id], today);
+    if (s.known && s.closing < 0) list.push({ text: `${BOOK_NAMES[id]} 잔액이 0원보다 적습니다.`, action: ['확인하기', () => openBookScreen(id)] });
+  }
+  for (let i = 0; i <= 7; i++) {
+    const date = addDays(today, i);
+    const name = holidayName(date);
+    if (name) {
+      list.push({ text: `${i === 0 ? '오늘은' : `${i}일 뒤 ${Number(date.slice(5, 7))}월 ${Number(date.slice(8))}일은`} ${name}입니다.` });
+      break;
+    }
+  }
+  return list;
+}
+function notificationSheet() {
+  openSheet('알림', (body, close) => {
+    const list = notifications();
+    if (!list.length) body.append(h('p', { class: 'muted center' }, '새 알림이 없습니다.'));
+    for (const n of list) {
+      body.append(h('div', { class: 'note' }, h('p', null, n.text),
+        n.action ? button(n.action[0], () => { close(); n.action[1](); }, 'btn small') : null));
+    }
+  });
+}
+
+/* ───────── 통계 · 내역 ───────── */
+function listBookBar() {
+  return h('nav', { class: 'segments' }, ['main', 'savings'].map(id =>
+    button(BOOK_NAMES[id], () => { state.listBook = id; state.graphPick = null; render(); }, state.listBook === id ? 'seg on' : 'seg')));
+}
+function statsScreen() {
+  return [topBar('통계'), listBookBar(), graphView(state[state.listBook])];
+}
+function historyScreen() {
+  const book = state[state.listBook];
+  const [y, m] = state.month.split('-').map(Number);
+  const move = delta => { shiftMonth(delta); render(); };
+  const list = book.entries.filter(e => e.date.startsWith(state.month))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  const open = e => {
+    Object.assign(state, { bookId: state.listBook, selected: e.date });
+    entrySheet(e.type, e);
+  };
+  return [
+    topBar('내역'),
+    listBookBar(),
+    h('section', { class: 'panel' },
+      periodNav(`${y}년 ${m}월`, () => move(-1), () => move(1)),
+      list.length === 0 ? h('p', { class: 'muted center' }, '이 달에는 기록이 없습니다.') : null,
+      h('ul', { class: 'entries' }, list.map((e, i) => [
+        i === 0 || list[i - 1].date !== e.date
+          ? h('li', { class: 'date-head' }, `${Number(e.date.slice(5, 7))}월 ${Number(e.date.slice(8))}일 (${WEEKDAYS[weekdayOf(e.date)]})`) : null,
+        h('li', null, h('button', { type: 'button', class: 'entry', onclick: () => open(e) },
+          h('span', { class: 'entry-memo' }, e.memo || (e.type === 'in' ? '입금' : '출금'),
+            e.photos.length ? h('small', null, ` 📎${e.photos.length}`) : null),
+          h('strong', { class: e.type }, `${e.type === 'in' ? '+' : '−'}${won(e.amount)}`))),
+      ])),
+      h('p', { class: 'muted small-text center' }, '비상금 내역은 비상금 화면에서만 볼 수 있습니다.')),
+  ];
 }
 
 /* ───────── 날씨 · 걸음수 ───────── */
@@ -817,7 +972,7 @@ function settingsScreen() {
       button('백업 파일 만들기', backup, 'btn primary wide'),
       button('백업 파일에서 복원', () => picker.click(), 'btn wide'),
       picker,
-      h('p', { class: 'muted small-text' }, '가계부 내용과 사진은 백업 파일에 암호 없이 담깁니다. 비상금은 암호화된 상태로 담기며, 복원 후 백업 당시의 비밀번호가 필요합니다.')),
+      h('p', { class: 'muted small-text' }, '가계부·적금 내용과 사진은 백업 파일에 암호 없이 담깁니다. 비상금은 암호화된 상태로 담기며, 복원 후 백업 당시의 비밀번호가 필요합니다.')),
     h('section', { class: 'panel' },
       h('h2', null, '휴일 직접 추가'),
       field('날짜', hDate), field('이름', hName), add,
@@ -895,8 +1050,8 @@ async function restore(file) {
 
 /* ───────── 시작 ───────── */
 async function loadAll() {
-  const [main, vault, days, holidays, meta] = await Promise.all(['main', 'vault', 'days', 'holidays', 'meta'].map(dbGet));
-  Object.assign(state, { main: main || emptyBook(), vault: vault || null, days: days || {}, holidays: holidays || {}, meta: meta || {}, open: null });
+  const [main, savings, vault, days, holidays, meta] = await Promise.all(['main', 'savings', 'vault', 'days', 'holidays', 'meta'].map(dbGet));
+  Object.assign(state, { main: main || emptyBook(), savings: savings || emptyBook(), vault: vault || null, days: days || {}, holidays: holidays || {}, meta: meta || {}, open: null });
 }
 function refreshWeatherIfOld() {
   const w = (state.days[todayStr()] || {}).weather;

@@ -186,9 +186,9 @@ const binaryReplacer = (k, v) => (v instanceof ArrayBuffer || v instanceof Uint8
 const binaryReviver = (k, v) => (v && typeof v === 'object' && typeof v.$b === 'string') ? fromB64(v.$b) : v;
 
 async function makeBackupBlob() {
-  const [main, vault, days, holidays] = await Promise.all(['main', 'vault', 'days', 'holidays'].map(dbGet));
+  const [main, savings, vault, days, holidays] = await Promise.all(['main', 'savings', 'vault', 'days', 'holidays'].map(dbGet));
   const photos = await dbAllPhotos();
-  const head = JSON.stringify({ app: 'cashbook', version: 1, createdAt: new Date().toISOString(), kv: { main, vault, days, holidays } }, binaryReplacer);
+  const head = JSON.stringify({ app: 'cashbook', version: 1, createdAt: new Date().toISOString(), kv: { main, savings, vault, days, holidays } }, binaryReplacer);
   const parts = [head.slice(0, -1), ',"photos":['];
   photos.forEach((p, i) => parts.push((i ? ',' : '') + JSON.stringify(p, binaryReplacer)));
   parts.push(']}');
@@ -221,7 +221,7 @@ function readBackup(text) {
   if (!data || data.app !== 'cashbook' || data.version !== 1 || !data.kv || !Array.isArray(data.photos)) {
     throw new Error('이 가계부의 백업 파일이 아닙니다.');
   }
-  const set = { main: cleanBook(data.kv.main || emptyBook()), days: data.kv.days || {}, holidays: data.kv.holidays || {} };
+  const set = { main: cleanBook(data.kv.main || emptyBook()), savings: cleanBook(data.kv.savings || emptyBook()), days: data.kv.days || {}, holidays: data.kv.holidays || {} };
   const v = data.kv.vault;
   if (v) {
     const ok = [v.pw, v.rc].every(w => w && w.salt && w.iv && w.data) && v.box && v.box.iv && v.box.data;

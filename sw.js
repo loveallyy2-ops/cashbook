@@ -1,6 +1,6 @@
 // 인터넷이 없어도 앱이 열리도록 앱 파일을 보관한다 (기록은 여기에 저장하지 않음)
-const CACHE = 'cashbook-v2';
-const FILES = ['./', 'index.html', 'style.css', 'holidays.js', 'core.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'home.jpg'];
+const CACHE = 'cashbook-v3';
+const FILES = ['./', 'index.html', 'style.css', 'holidays.js', 'core.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'logo.png', 'piggy.png', 'wallet.png', 'safe.png', 'coin.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
