@@ -171,20 +171,33 @@ function homeScreen() {
   const hasData = state.main.entries.length > 0 || state.vault;
   const backupOld = hasData && (!state.meta.lastBackup || Date.now() - state.meta.lastBackup > 30 * 864e5);
 
+  const w = info.weather;
+  const [icon, label] = w ? weatherText(w.code) : [null, '눌러서 보기'];
+  const month = monthSteps(today.slice(0, 7));
+  const steps = value => h('span', { class: 'hero-steps' }, h('strong', null, comma(value)), ' 걸음');
+  // 그림(home.jpg) 위에 바뀌는 글자와 누르는 영역을 올린다
+  const spot = (cls, name, onclick, ...children) =>
+    h('button', { type: 'button', class: `spot ${cls}`, 'aria-label': name, onclick }, children);
+
   return [
-    h('header', { class: 'home-head' },
-      h('div', null,
-        h('p', { class: 'date-big' }, `${m}월 ${d}일 (${WEEKDAYS[weekdayOf(today)]})`),
-        h('p', { class: 'muted' }, `${y}년`, holiday ? h('span', { class: 'badge holiday' }, holiday) : null)),
-      button('설정', () => go('settings'), 'btn small')),
+    h('h1', { class: 'sr-only' }, '가계부'),
+    h('section', { class: 'hero' },
+      h('img', { src: 'home.jpg', alt: '', width: 852, height: 620 }),
+      spot('spot-weather', w ? `날씨 ${label} ${Math.round(w.temp)}도, 새로고침` : '날씨 보기', () => loadWeather(),
+        // 기본 그림은 해와 구름. 다른 날씨는 그 위에 해당 그림을 보여준다
+        w && (w.code < 1 || w.code > 2) ? h('span', { class: 'hero-icon' }, icon) : null,
+        h('span', { class: 'hero-temp' }, w ? `${Math.round(w.temp)}°C` : '날씨'),
+        h('span', { class: 'hero-label' }, weatherBusy ? '확인 중…' : label)),
+      spot('spot-gear', '설정', () => go('settings')),
+      spot('spot-today', `오늘 걸음수 ${comma(info.steps || 0)}걸음, 입력`, () => stepsSheet(today), steps(info.steps || 0)),
+      spot('spot-month', `이번 달 누적 ${comma(month)}걸음, 자세히`, () => monthStepsSheet(today.slice(0, 7)), steps(month)),
+      spot('spot-main', '가계부 열기', () => openBookScreen('main'),
+        h('span', { class: 'hero-sub' }, sum.known ? `오늘 잔액\n${won(sum.closing)}` : '눌러서 현금 잔액을\n입력하세요')),
+      spot('spot-emergency', '비상금 열기', enterEmergency,
+        h('span', { class: 'hero-sub' }, state.vault ? '눌러서 비밀번호를\n입력하세요' : '눌러서 비밀번호를\n만드세요'))),
+    h('p', { class: 'today-pill' }, `${y}년 ${m}월 ${d}일 (${WEEKDAYS[weekdayOf(today)]})`,
+      holiday ? h('span', { class: 'badge holiday' }, holiday) : null),
     !standalone ? h('p', { class: 'notice' }, '아이폰에서는 Safari 아래쪽 공유 버튼 → "홈 화면에 추가"를 한 뒤, 홈 화면 아이콘으로 열어서 기록하세요. Safari 화면에서 입력한 기록은 홈 화면 앱에 보이지 않을 수 있습니다.') : null,
-    h('div', { class: 'cards' }, weatherCard(info.weather), stepsCard(today, info.steps)),
-    h('button', { type: 'button', class: 'book-button main', onclick: () => openBookScreen('main') },
-      h('span', { class: 'book-title' }, '가계부'),
-      h('span', { class: 'book-sub' }, sum.known ? `오늘 잔액 ${won(sum.closing)}` : '눌러서 현금 잔액을 입력하세요')),
-    h('button', { type: 'button', class: 'book-button emergency', onclick: enterEmergency },
-      h('span', { class: 'book-title' }, '🔒 비상금'),
-      h('span', { class: 'book-sub' }, state.vault ? '비밀번호를 입력해야 볼 수 있습니다' : '눌러서 비밀번호를 만드세요')),
     backupOld ? h('button', { type: 'button', class: 'notice action', onclick: () => go('settings') },
       state.meta.lastBackup ? '마지막 백업 후 30일이 지났습니다. 눌러서 백업하세요.' : '아직 백업한 적이 없습니다. 눌러서 백업하세요.') : null,
   ];
@@ -207,20 +220,9 @@ function weatherText(code) {
   return ['🌡️', '날씨'];
 }
 let weatherBusy = false;
-let weatherError = '';
-function weatherCard(w) {
-  const [icon, label] = w ? weatherText(w.code) : ['🌡️', ''];
-  return h('section', { class: 'card' },
-    h('h3', null, '날씨'),
-    w ? [h('p', { class: 'card-value' }, `${icon} ${Math.round(w.temp)}°`),
-      h('p', { class: 'muted' }, `${label} · ${Math.round(w.min)}° / ${Math.round(w.max)}°`)]
-      : h('p', { class: 'muted' }, weatherError || '현재 위치의 날씨를 보여줍니다'),
-    button(weatherBusy ? '불러오는 중…' : w ? '새로고침' : '날씨 보기', () => loadWeather(), 'btn small', { disabled: weatherBusy }));
-}
 async function loadWeather() {
   if (weatherBusy) return;
   weatherBusy = true;
-  weatherError = '';
   if (state.screen === 'home') render();
   try {
     const pos = await new Promise((resolve, reject) => {
@@ -244,8 +246,7 @@ async function loadWeather() {
     await saveMeta({ weatherOn: true });
   } catch (err) {
     console.warn(err);
-    weatherError = err.userMessage || '날씨를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.';
-    toast(weatherError);
+    toast(err.userMessage || '날씨를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.');
   } finally {
     weatherBusy = false;
     if (state.screen === 'home') render();
@@ -261,11 +262,21 @@ async function saveMeta(patch) {
   await dbWrite({ set: { meta } });
   state.meta = meta;
 }
-function stepsCard(date, steps) {
-  return h('section', { class: 'card' },
-    h('h3', null, '오늘 걸음수'),
-    Number.isInteger(steps) ? h('p', { class: 'card-value' }, `👟 ${comma(steps)}`) : h('p', { class: 'muted' }, '건강 앱의 숫자를 입력하세요'),
-    button(Number.isInteger(steps) ? '수정' : '입력', () => stepsSheet(date), 'btn small'));
+// 이번 달에 입력한 걸음수의 합계
+function monthDays(month) {
+  return Object.keys(state.days).filter(d => d.startsWith(month) && Number.isInteger(state.days[d].steps)).sort();
+}
+const monthSteps = month => monthDays(month).reduce((sum, d) => sum + state.days[d].steps, 0);
+function monthStepsSheet(month) {
+  openSheet('이번 달 걸음수', body => {
+    const dates = monthDays(month);
+    body.append(
+      h('p', { class: 'message' }, `날짜별로 입력한 걸음수를 더한 값입니다.\n합계 ${comma(monthSteps(month))}걸음`),
+      h('ul', { class: 'entries' }, dates.map(d => h('li', { class: 'holiday-row' },
+        h('span', null, `${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일`),
+        h('strong', null, `${comma(state.days[d].steps)}걸음`)))),
+      h('p', { class: 'muted' }, '다른 날짜의 걸음수는 가계부 달력에서 날짜를 고른 뒤 입력하세요.'));
+  });
 }
 function stepsSheet(date) {
   openSheet('걸음수 입력', (body, close) => {
